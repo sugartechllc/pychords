@@ -7,6 +7,7 @@ import time
 import sys
 import requests
 import _thread
+import urllib.parse
 
 """
 Send CHORDS data structures to a CHORDS instance.
@@ -139,10 +140,13 @@ def buildURI(chords_host, uri_params):
     """
     host: The CHORDS host.
     uri_params: Items which will be used to build url_create.
+    Either "inst_id" (numeric instrument id) or "sensor_id" (the instrument's
+    sensor id string) identifies the instrument; sensor_id takes precedence.
     If api_key AND api_email are provided, the CHORDS api key authentication will be used.
     Otherwise, skey must be provided and the deprecated key method will be used.
     {
       "inst_id": "1",
+      "sensor_id": "optional, used instead of inst_id",
       "skey": "123456",
       "api_email": "registered chords user email", 
       "api_key": "registered chords user api key"
@@ -160,7 +164,12 @@ def buildURI(chords_host, uri_params):
     """
 
     chords_uri = "http://" + chords_host + "/measurements/url_create?"
-    chords_uri = chords_uri + "instrument_id=" + uri_params["inst_id"]
+    # CHORDS prefers sensor_id over instrument_id when both are present, so only
+    # emit one: sensor_id if given and non-empty, otherwise inst_id.
+    if uri_params.get("sensor_id"):
+        chords_uri = chords_uri + "sensor_id=" + urllib.parse.quote(str(uri_params["sensor_id"]), safe="")
+    else:
+        chords_uri = chords_uri + "instrument_id=" + uri_params["inst_id"]
     for name, value in uri_params["vars"].items():
         if name != "at" and name != "test":
             var = name + "=" + str(value)
