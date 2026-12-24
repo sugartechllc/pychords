@@ -147,17 +147,42 @@ def startSender():
     """
     _thread.start_new_thread(sendRequests, (None,))
 
+def instrumentParam(uri_params):
+    """
+    Return the url_create parameter which identifies the instrument.
+    See buildURI() for the rules.
+    """
+    inst_id, sensor_id, site, instrument = [
+        "" if uri_params.get(name) is None else str(uri_params[name])
+        for name in ("inst_id", "sensor_id", "site", "instrument")]
+
+    if bool(site) != bool(instrument):
+        raise ValueError("site and instrument must be given together")
+    if sum(map(bool, (inst_id, sensor_id, site))) != 1:
+        raise ValueError(
+            "exactly one of inst_id, sensor_id, or site and instrument must be given")
+
+    if inst_id:
+        return "instrument_id=" + inst_id
+    if site:
+        sensor_id = site + "." + instrument
+    return "sensor_id=" + urllib.parse.quote(sensor_id, safe="")
+
 def buildURI(chords_host, uri_params):
     """
     host: The CHORDS host.
     uri_params: Items which will be used to build url_create.
-    Either "inst_id" (numeric instrument id) or "sensor_id" (the instrument's
-    sensor id string) identifies the instrument; sensor_id takes precedence.
+    The instrument must be identified in exactly one of these ways:
+      - "inst_id": the numeric instrument id.
+      - "sensor_id": the instrument's sensor id string.
+      - "site" and "instrument": the WINSLOW slugs, e.g. "mtn_king" and
+        "air_thang", sent as sensor_id=<site>.<instrument>.
+    Empty or None values count as not given. A ValueError is raised for none,
+    more than one, or only one of site and instrument.
     If api_key AND api_email are provided, the CHORDS api key authentication will be used.
     Otherwise, skey must be provided and the deprecated key method will be used.
     {
       "inst_id": "1",
-      "sensor_id": "optional, used instead of inst_id",
       "skey": "123456",
       "api_email": "registered chords user email", 
       "api_key": "registered chords user api key"
@@ -175,12 +200,7 @@ def buildURI(chords_host, uri_params):
     """
 
     chords_uri = "http://" + chords_host + "/measurements/url_create?"
-    # CHORDS prefers sensor_id over instrument_id when both are present, so only
-    # emit one: sensor_id if given and non-empty, otherwise inst_id.
-    if uri_params.get("sensor_id"):
-        chords_uri = chords_uri + "sensor_id=" + urllib.parse.quote(str(uri_params["sensor_id"]), safe="")
-    else:
-        chords_uri = chords_uri + "instrument_id=" + uri_params["inst_id"]
+    chords_uri = chords_uri + instrumentParam(uri_params)
     for name, value in uri_params["vars"].items():
         if name != "at" and name != "test":
             var = name + "=" + str(value)
