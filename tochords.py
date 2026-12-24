@@ -3,6 +3,7 @@
 # pylint: disable=C0325
 
 import json
+import re
 import time
 import sys
 import requests
@@ -32,6 +33,10 @@ needed by other modules (e.g. FromWxflow and WxflowDecode).
 uri_queue = []
 uri_queue_lock = _thread.allocate_lock()
 
+# True while the sender is working on a uri it has taken off the queue.
+# Protected by uri_queue_lock.
+uri_in_flight = False
+
 # Bound on a single send attempt, including DNS resolution. requests'
 # own `timeout=` argument only bounds the connect/read phases of an
 # already-open socket -- a stalled DNS lookup (e.g. a flaky Wi-Fi
@@ -46,6 +51,10 @@ SEND_TIMEOUT = 20
 # fresh one, in case a pooled keep-alive connection has gone stale.
 SESSION_RESET_THRESHOLD = 5
 
+def redact(text):
+    """Return text with any CHORDS keys (api_key= or key=) masked, for logging."""
+    return re.sub(r"([?&](?:api_key|key)=)[^&\s]*", r"\1***", str(text))
+
 def _send(session, uri, result):
     """Run in a throwaway thread; records the outcome in `result`."""
     try:
@@ -58,6 +67,7 @@ def sendRequests(arg):
     """
     Check the queue periodically, and send any waiting URI requests.
     """
+    global uri_in_flight
     print("tochords.sendRequests() started")
     session = requests.session()
     consecutive_failures = 0
@@ -69,6 +79,7 @@ def sendRequests(arg):
                 uri = uri_queue.pop(0)
             else:
                 uri = None
+            uri_in_flight = uri is not None
             uri_queue_lock.release()
 
             if uri:
@@ -96,14 +107,14 @@ def sendRequests(arg):
                         ex = result["error"]
                         print (
                             "Error in ToChords.sendRequests:",
-                            str(ex.__class__.__name__), str(ex), ex.args)
+                            str(ex.__class__.__name__), redact(ex), redact(ex.args))
                         # If request is sent too often, we may get a MaxRetryError
                         consecutive_failures += 1
                         time.sleep(2)
                     else:
                         uri_sent = True
                         consecutive_failures = 0
-                        print("Sent:", uri)
+                        print("Sent:", redact(uri))
 
                     if consecutive_failures >= SESSION_RESET_THRESHOLD:
                         print(
@@ -126,7 +137,7 @@ def sendRequests(arg):
             # Catch everything here so the loop always keeps running.
             print(
                 "Unexpected error in tochords.sendRequests loop:",
-                str(ex.__class__.__name__), str(ex))
+                str(ex.__class__.__name__), redact(ex))
             time.sleep(1)
 
 
@@ -220,6 +231,16 @@ def waiting():
     n = 0
     uri_queue_lock.acquire()
     n = len(uri_queue)
+    uri_queue_lock.release()
+    return n
+
+def pending():
+    """
+    Return the number of unsent uris: those queued, plus any being sent now.
+    Unlike waiting(), this only reaches 0 once everything has been sent.
+    """
+    uri_queue_lock.acquire()
+    n = len(uri_queue) + (1 if uri_in_flight else 0)
     uri_queue_lock.release()
     return n
 
